@@ -1,0 +1,338 @@
+// Crossing — 卡牌门店赋能平台 P1 数据模型
+// SQLite 本地起步；enum 用 String + 注释表示（SQLite 无原生 enum），JSON 以字符串存储。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// 租户：一个品牌/老板，可含多店
+model Tenant {
+  id            String               @id @default(cuid())
+  name          String
+  type          String               @default("SELF") // SELF | FRANCHISE | TOOL
+  createdAt     DateTime             @default(now())
+  stores        Store[]
+  users         User[]
+  strategy      TenantPriceStrategy?
+  acquisitions  Acquisition[]
+  inventory     InventoryItem[]
+  usage         UsageRecord[]
+  audits        AuditLog[]
+  customers       Customer[]
+  shipmentsFrom   Shipment[]           @relation("ShipmentFrom")
+  listingsSelling MarketplaceListing[] @relation("ListingSeller")
+  ordersBuying    MarketplaceOrder[]   @relation("OrderBuyer")
+}
+
+model Store {
+  id            String          @id @default(cuid())
+  tenantId      String
+  tenant        Tenant          @relation(fields: [tenantId], references: [id])
+  name          String
+  location      String?
+  isHqWarehouse Boolean         @default(false) // HQ 目的仓库门店
+  users         User[]
+  acquisitions  Acquisition[]
+  inventory     InventoryItem[]
+  customers        Customer[]
+  shipmentsFrom    Shipment[]           @relation("ShipmentFromStore")
+  shipmentsTo      Shipment[]           @relation("ShipmentTo")
+  listingsAsSeller MarketplaceListing[] @relation("ListingSellerStore")
+  ordersAsBuyer    MarketplaceOrder[]   @relation("OrderBuyerStore")
+}
+
+// 角色：CLERK 店员 | OWNER 租户老板 | PLATFORM_OPS 平台运营(跨租户, tenantId 为空)
+model User {
+  id                String        @id @default(cuid())
+  name              String
+  email             String        @unique
+  role              String        @default("CLERK")
+  passwordHash      String? // scrypt$N$r$p$<saltB64>$<hashB64> — never plaintext
+  tenantId          String?
+  tenant            Tenant?       @relation(fields: [tenantId], references: [id])
+  storeId           String?
+  store             Store?        @relation(fields: [storeId], references: [id])
+  acquisitions      Acquisition[]
+  shipmentsCreated  Shipment[]           @relation("ShipmentCreatedBy")
+  shipmentsReceived Shipment[]           @relation("ShipmentReceivedBy")
+  listingsCreated   MarketplaceListing[] @relation("ListingListedBy")
+  ordersPlaced      MarketplaceOrder[]   @relation("OrderPlacedBy")
+  chatSessions      ChatSession[]
+}
+
+// TCG Agent 会话（每用户，Claude 式多会话）
+model ChatSession {
+  id        String        @id @default(uuid())
+  userId    String
+  user      User          @relation(fields: [userId], references: [id])
+  tenantId  String?
+  title     String        @default("New chat")
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  messages  ChatMessage[]
+
+  @@index([userId, updatedAt])
+}
+
+model ChatMessage {
+  id        String      @id @default(uuid())
+  sessionId String
+  session   ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role      String // user | assistant
+  content   String      @default("")
+  images    String? // JSON array of data URLs (user uploads)
+  createdAt DateTime    @default(now())
+
+  @@index([sessionId, createdAt])
+}
+
+// 卡品主数据缓存（平台共享，按 assetId + 评级 唯一）
+// 卡片主数据（Crossing 自有 UUID 主键）。除价格/POP 外还存规格元数据
+// （年份/主体/品类/品牌/变体/卡号/限量），供库存与 Marketplace 的筛选与搜索使用。
+model Card {
+  id             String          @id @default(uuid()) // Crossing 自有唯一 UUID
+  assetId        String // 上游资产 id（内部去重用，不对外暴露）
+  name           String
+  gradingCompany String
+  gradeNumber    String
+  altValue       Float?
+  altValuePrev   Float? // alt value ~30d before refreshedAt（同评级），用于涨跌幅
+  totalPop       Int             @default(0)
+  popsByCompany  String          @default("") // 如 "PSA:12,345 / BGS:678"
+  imageUrl       String? // pokeprice asset.images[0].url
+  // —— 规格元数据（来自 Lookup Specifications，用于筛选/搜索）——
+  year           Int?
+  subject        String?
+  category       String? // 如 POKEMON_CARDS / BASKETBALL_CARDS
+  brand          String?
+  variety        String?
+  cardNumber     String?
+  printRun       String?
+  refreshedAt    DateTime        @default(now())
+  inventory      InventoryItem[]
+  acquisitions   Acquisition[]
+
+  @@unique([assetId, gradingCompany, gradeNumber])
+  @@index([category])
+  @@index([subject])
+}
+
+// 租户定价叠加策略（在平台基准之上）
+model TenantPriceStrategy {
+  id              String   @id @default(cuid())
+  tenantId        String   @unique
+  tenant          Tenant   @relation(fields: [tenantId], references: [id])
+  mode            String   @default("NEUTRAL") // AGGRESSIVE | NEUTRAL | CONSERVATIVE
+  buyDiscountPct  Float    @default(0.85) // 建议收价 = 参考价 * 该系数（基础折扣）
+  tieredDiscounts String   @default("[]") // JSON: [{ "maxValue": 100, "factor": 0.9 }, ...]
+  updatedAt       DateTime @updatedAt
+}
+
+// 收卡单（审计核心）
+model Acquisition {
+  id               String         @id @default(cuid())
+  tenantId         String
+  tenant           Tenant         @relation(fields: [tenantId], references: [id])
+  storeId          String
+  store            Store          @relation(fields: [storeId], references: [id])
+  userId           String?
+  user             User?          @relation(fields: [userId], references: [id])
+  certNumber       String
+  cardId           String?
+  card             Card?          @relation(fields: [cardId], references: [id])
+  refValue         Float?
+  platformBaseLow  Float?
+  platformBaseHigh Float?
+  suggestedBuy     Float?
+  actualBuy        Float
+  customerRef      String? // 遗留自由文本兜底
+  customerId       String?
+  customer         Customer?      @relation(fields: [customerId], references: [id])
+  // —— 付款（Mock）：Crossing 自营门店可由总部远程付款给卖家，或门店现金线下付款 ——
+  paymentMethod    String? // ZELLE | PAYPAL | CASH
+  paymentDest      String? // 卖家的 Zelle/PayPal 账号（CASH 时为空）
+  paidBy           String? // HQ（总部远程付款） | STORE（门店现金）
+  createdAt        DateTime       @default(now())
+  inventoryItem    InventoryItem?
+}
+
+// 云端库存（线上化核心）
+model InventoryItem {
+  id              String        @id @default(cuid())
+  tenantId        String
+  tenant          Tenant        @relation(fields: [tenantId], references: [id])
+  storeId         String
+  store           Store         @relation(fields: [storeId], references: [id])
+  certNumber      String
+  cardId          String?
+  card            Card?         @relation(fields: [cardId], references: [id])
+  acquisitionId   String?       @unique
+  acquisition     Acquisition?  @relation(fields: [acquisitionId], references: [id])
+  buyPrice        Float
+  suggestedRetail Float?
+  status          String        @default("IN_STOCK") // IN_STOCK | LISTED | SOLD | IN_TRANSIT | RESERVED
+  shareScope      String        @default("AGGREGATE") // STORE_ONLY | AGGREGATE | MARKETPLACE
+  soldPrice       Float?
+  soldToId        String? // 卖出时的买家
+  soldTo          Customer?     @relation(fields: [soldToId], references: [id])
+  originTenantId  String? // HQ 转移后的来源
+  originStoreId   String?
+  inAt               DateTime            @default(now())
+  outAt              DateTime?
+  updatedAt          DateTime            @updatedAt
+  shipmentItem       ShipmentItem?
+  marketplaceListing MarketplaceListing?
+
+  @@index([status, shareScope])
+}
+
+// per-tenant token 计量
+model UsageRecord {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
+  kind      String // PRICE_LOOKUP
+  tokens    Int      @default(0)
+  detail    String?
+  createdAt DateTime @default(now())
+}
+
+// 操作审计
+model AuditLog {
+  id        String   @id @default(cuid())
+  tenantId  String?
+  tenant    Tenant?  @relation(fields: [tenantId], references: [id])
+  userId    String?
+  action    String
+  detail    String?
+  createdAt DateTime @default(now())
+}
+
+// 客户：租户范围的买家/卖家目录
+model Customer {
+  id           String          @id @default(cuid())
+  tenantId     String
+  tenant       Tenant          @relation(fields: [tenantId], references: [id])
+  storeId      String?
+  store        Store?          @relation(fields: [storeId], references: [id])
+  name         String
+  contact      String? // 电话/邮箱/handle（自由文本）
+  type         String          @default("SELLER") // SELLER | BUYER | BOTH
+  notes        String?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  acquisitions Acquisition[]
+  sales        InventoryItem[]
+
+  @@index([tenantId])
+}
+
+// 公告：平台发布、全局、门店可见
+model Announcement {
+  id        String   @id @default(cuid())
+  title     String
+  body      String
+  level     String   @default("INFO") // INFO | IMPORTANT
+  active    Boolean  @default(true)
+  authorId  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([active, createdAt])
+}
+
+// 出货单：门店打包整批出库到 HQ 仓库
+model Shipment {
+  id            String         @id @default(cuid())
+  dnNumber      String         @unique // "DN-CRX-20260615-0007"
+  status        String         @default("DRAFT") // DRAFT | SHIPPED | RECEIVED | DISCREPANCY | CANCELLED
+  fromTenantId  String
+  fromTenant    Tenant         @relation("ShipmentFrom", fields: [fromTenantId], references: [id])
+  fromStoreId   String
+  fromStore     Store          @relation("ShipmentFromStore", fields: [fromStoreId], references: [id])
+  toStoreId     String
+  toStore       Store          @relation("ShipmentTo", fields: [toStoreId], references: [id])
+  carrier       String?
+  tracking      String?
+  declaredValue Float          @default(0)
+  itemCount     Int            @default(0)
+  receivedCount Int            @default(0)
+  note          String?
+  createdById   String
+  createdBy     User           @relation("ShipmentCreatedBy", fields: [createdById], references: [id])
+  receivedById  String?
+  receivedBy    User?          @relation("ShipmentReceivedBy", fields: [receivedById], references: [id])
+  createdAt     DateTime       @default(now())
+  shippedAt     DateTime?
+  receivedAt    DateTime?
+  updatedAt     DateTime       @updatedAt
+  items         ShipmentItem[]
+
+  @@index([status])
+  @@index([fromTenantId])
+}
+
+// 装箱单行：冻结快照 + 逐行收货结果
+model ShipmentItem {
+  id              String        @id @default(cuid())
+  shipmentId      String
+  shipment        Shipment      @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  inventoryItemId String        @unique
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id])
+  certNumber      String // 冻结快照
+  cardName        String
+  grade           String
+  declaredValue   Float
+  lineStatus      String        @default("PENDING") // PENDING | RECEIVED | MISSING | DAMAGED
+  receiveNote     String?
+
+  @@index([shipmentId])
+}
+
+// To-B 共享池挂牌：一物一挂牌（@unique inventoryItemId）
+model MarketplaceListing {
+  id              String             @id @default(cuid())
+  inventoryItemId String             @unique
+  inventoryItem   InventoryItem      @relation(fields: [inventoryItemId], references: [id])
+  sellerTenantId  String
+  sellerTenant    Tenant             @relation("ListingSeller", fields: [sellerTenantId], references: [id])
+  sellerStoreId   String
+  sellerStore     Store              @relation("ListingSellerStore", fields: [sellerStoreId], references: [id])
+  askPrice        Float
+  status          String             @default("ACTIVE") // ACTIVE | RESERVED | SOLD | WITHDRAWN
+  listedById      String
+  listedBy        User               @relation("ListingListedBy", fields: [listedById], references: [id])
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  orders          MarketplaceOrder[]
+
+  @@index([status, sellerTenantId])
+}
+
+// 跨租户买单：软锁 + 状态机；确认时原子转移所有权
+model MarketplaceOrder {
+  id            String             @id @default(cuid())
+  listingId     String
+  listing       MarketplaceListing @relation(fields: [listingId], references: [id])
+  buyerTenantId String // 必须 != sellerTenantId
+  buyerTenant   Tenant             @relation("OrderBuyer", fields: [buyerTenantId], references: [id])
+  buyerStoreId  String
+  buyerStore    Store              @relation("OrderBuyerStore", fields: [buyerStoreId], references: [id])
+  price         Float // 下单时快照 askPrice
+  status        String             @default("PENDING") // PENDING | CONFIRMED | CANCELLED
+  placedById    String
+  placedBy      User               @relation("OrderPlacedBy", fields: [placedById], references: [id])
+  decidedById   String?
+  note          String?
+  createdAt     DateTime           @default(now())
+  decidedAt     DateTime?
+  updatedAt     DateTime           @updatedAt
+
+  @@index([status, buyerTenantId])
+  @@index([listingId])
+}

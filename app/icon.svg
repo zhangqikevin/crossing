@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Crossing logo">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0.15" x2="1" y2="0.85">
+      <stop offset="0%" stop-color="#e5309b"/>
+      <stop offset="48%" stop-color="#7b41c4"/>
+      <stop offset="100%" stop-color="#26abe0"/>
+    </linearGradient>
+  </defs>
+  <g>
+    <polygon points="144.5,116.3 256.0,180.7 256.0,309.4 144.5,245.1" fill="url(#g)"/>
+    <polygon points="144.5,116.3 256.0,180.7 256.0,309.4 144.5,245.1" fill="#000" fill-opacity="0.26"/>
+    <polygon points="367.5,116.3 256.0,180.7 256.0,309.4 367.5,245.1" fill="url(#g)"/>
+    <polygon points="367.5,116.3 256.0,180.7 256.0,309.4 367.5,245.1" fill="#000" fill-opacity="0.10"/>
+    <polygon points="256.0,51.9 367.5,116.3 256.0,180.7 144.5,116.3" fill="url(#g)"/>
+    <polygon points="275.0,191.6 386.5,256.0 386.5,384.8 275.0,320.4" fill="url(#g)"/>
+    <polygon points="275.0,191.6 386.5,256.0 386.5,384.8 275.0,320.4" fill="#000" fill-opacity="0.26"/>
+    <polygon points="498.0,191.6 386.5,256.0 386.5,384.8 498.0,320.4" fill="url(#g)"/>
+    <polygon points="498.0,191.6 386.5,256.0 386.5,384.8 498.0,320.4" fill="#000" fill-opacity="0.10"/>
+    <polygon points="386.5,127.2 498.0,191.6 386.5,256.0 275.0,191.6" fill="url(#g)"/>
+    <polygon points="14.0,191.6 125.5,256.0 125.5,384.8 14.0,320.4" fill="url(#g)"/>
+    <polygon points="14.0,191.6 125.5,256.0 125.5,384.8 14.0,320.4" fill="#000" fill-opacity="0.26"/>
+    <polygon points="237.0,191.6 125.5,256.0 125.5,384.8 237.0,320.4" fill="url(#g)"/>
+    <polygon points="237.0,191.6 125.5,256.0 125.5,384.8 237.0,320.4" fill="#000" fill-opacity="0.10"/>
+    <polygon points="125.5,127.2 237.0,191.6 125.5,256.0 14.0,191.6" fill="url(#g)"/>
+    <polygon points="144.5,266.9 256.0,331.3 256.0,460.1 144.5,395.7" fill="url(#g)"/>
+    <polygon points="144.5,266.9 256.0,331.3 256.0,460.1 144.5,395.7" fill="#000" fill-opacity="0.26"/>
+    <polygon points="367.5,266.9 256.0,331.3 256.0,460.1 367.5,395.7" fill="url(#g)"/>
+    <polygon points="367.5,266.9 256.0,331.3 256.0,460.1 367.5,395.7" fill="#000" fill-opacity="0.10"/>
+    <polygon points="256.0,202.6 367.5,266.9 256.0,331.3 144.5,266.9" fill="url(#g)"/>
+  </g>
+</svg>
